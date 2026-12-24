@@ -1,5 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
+import { fetchCurrentUser, getStoredToken, setStoredToken } from "./api/authApi";
 import { createItem, fetchItems } from "./api/itemsApi";
+import AuthPage from "./components/AuthPage";
 
 const STATUS_OPTIONS = [
   { value: "", label: "全部項目" },
@@ -41,6 +43,9 @@ function formatDateTime(isoString) {
 }
 
 export default function App() {
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
   const [items, setItems] = useState([]);
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
@@ -52,6 +57,34 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const token = getStoredToken();
+    if (!token) {
+      setAuthChecking(false);
+      return;
+    }
+
+    fetchCurrentUser(token)
+      .then((user) => {
+        if (!active) return;
+        setCurrentUser(user);
+        setOwnerName((prev) => prev || user.full_name || "");
+      })
+      .catch(() => {
+        if (!active) return;
+        setStoredToken("");
+        setCurrentUser(null);
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadItems = useCallback(async (status) => {
     setLoading(true);
@@ -67,8 +100,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadItems(statusFilter);
-  }, [statusFilter, loadItems]);
+    if (currentUser) {
+      loadItems(statusFilter);
+    }
+  }, [currentUser, statusFilter, loadItems]);
+
+  function handleAuthSuccess({ access_token, user }) {
+    setStoredToken(access_token);
+    setCurrentUser(user);
+    setOwnerName(user.full_name || "");
+  }
+
+  function handleLogout() {
+    setStoredToken("");
+    setCurrentUser(null);
+    setItems([]);
+    setOwnerName("");
+    setSuccessMessage("");
+    setFormError("");
+  }
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -105,6 +155,14 @@ export default function App() {
   const highPriorityCount = items.filter((item) => item.priority === "HIGH").length;
   const pendingCount = items.filter((item) => item.status === "PENDING").length;
 
+  if (authChecking) {
+    return <div className="empty-state">驗證登入狀態中...</div>;
+  }
+
+  if (!currentUser) {
+    return <AuthPage onAuthSuccess={handleAuthSuccess} />;
+  }
+
   return (
     <div className="page-shell">
       <header className="page-header">
@@ -112,8 +170,13 @@ export default function App() {
           <p className="eyebrow">ENTERPRISE OPERATIONS</p>
           <h1>企業營運項目管理模組</h1>
         </div>
-        <div className="role-badge" title="目前使用角色">
-          角色：Operator
+        <div className="header-actions">
+          <div className="role-badge" title={currentUser.email}>
+            {currentUser.full_name}（{currentUser.role}）
+          </div>
+          <button type="button" className="btn-secondary" onClick={handleLogout}>
+            登出
+          </button>
         </div>
       </header>
 
